@@ -8,7 +8,8 @@
   var API_KEY = 'U50J4N2YOVeJ1-LaOvlrt9hkQMNJEqet';
   var TURNSTILE_SITE_KEY = '0x4AAAAAAEnLNyAp9kZ_IIzO';
 
-  // Inject Turnstile script and invisible widget
+  // Inject Turnstile script and widget. The widget (Managed mode) stays hidden unless
+  // Cloudflare needs the visitor to click — e.g. Safari with fingerprinting protection.
   var tsScript = document.createElement('script');
   tsScript.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
   tsScript.async = true;
@@ -16,13 +17,15 @@
 
   var tsContainer = document.createElement('div');
   tsContainer.id = 'turnstile-container';
-  tsContainer.style.display = 'none';
+  tsContainer.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1000;';
   document.body.appendChild(tsContainer);
 
   // Diagnostics: log each Turnstile/submit stage so a stuck "Submitting..." can be traced.
-  var TOKEN_TIMEOUT_MS = 20000;
+  // Long enough for a visitor to notice and click the checkbox when one is shown.
+  var TOKEN_TIMEOUT_MS = 90000;
   var FETCH_TIMEOUT_MS = 60000;
   var lastTurnstileError = '';
+  var onTurnstileInteractive = null;
   function rtLog(msg) { console.log('[AERS ' + new Date().toISOString() + '] ' + msg); }
 
   var turnstileWidgetId = null;
@@ -37,7 +40,12 @@
       try {
         turnstileWidgetId = turnstile.render('#turnstile-container', {
           sitekey: TURNSTILE_SITE_KEY,
-          size: 'invisible',
+          appearance: 'interaction-only',
+          'before-interactive-callback': function () {
+            rtLog('Turnstile needs a click; showing checkbox');
+            if (onTurnstileInteractive) onTurnstileInteractive();
+          },
+          'after-interactive-callback': function () { rtLog('Turnstile checkbox completed'); },
           callback: function () { rtLog('Turnstile token issued'); resolve(); },
           'error-callback': function (code) {
             lastTurnstileError = 'Turnstile error ' + code;
@@ -346,6 +354,10 @@
       var msg = form.querySelector('.response-msg');
       btn.disabled = true;
       btn.textContent = 'Submitting...';
+      onTurnstileInteractive = function () {
+        msg.className = 'response-msg';
+        msg.textContent = 'Please complete the security check at the bottom of the screen.';
+      };
 
       getTurnstileToken().then(function (tsToken) {
       var params;
