@@ -19,28 +19,72 @@
   tsContainer.style.display = 'none';
   document.body.appendChild(tsContainer);
 
+  // Diagnostics: log each Turnstile/submit stage so a stuck "Submitting..." can be traced.
+  var TOKEN_TIMEOUT_MS = 20000;
+  var FETCH_TIMEOUT_MS = 60000;
+  var lastTurnstileError = '';
+  function rtLog(msg) { console.log('[AERS ' + new Date().toISOString() + '] ' + msg); }
+
   var turnstileWidgetId = null;
-  var turnstileReady = new Promise(function (resolve) {
+  var turnstileReady = new Promise(function (resolve, reject) {
+    tsScript.onerror = function () {
+      lastTurnstileError = 'Turnstile script failed to load (blocked by browser/extension/network?)';
+      rtLog(lastTurnstileError);
+      reject(new Error(lastTurnstileError));
+    };
     tsScript.onload = function () {
-      turnstileWidgetId = turnstile.render('#turnstile-container', {
-        sitekey: TURNSTILE_SITE_KEY,
-        size: 'invisible',
-        callback: function () { resolve(); },
-      });
+      rtLog('Turnstile script loaded');
+      try {
+        turnstileWidgetId = turnstile.render('#turnstile-container', {
+          sitekey: TURNSTILE_SITE_KEY,
+          size: 'invisible',
+          callback: function () { rtLog('Turnstile token issued'); resolve(); },
+          'error-callback': function (code) {
+            lastTurnstileError = 'Turnstile error ' + code;
+            rtLog(lastTurnstileError);
+          },
+          'expired-callback': function () { rtLog('Turnstile token expired'); },
+          'timeout-callback': function () {
+            lastTurnstileError = 'Turnstile challenge timed out';
+            rtLog(lastTurnstileError);
+          },
+        });
+      } catch (err) {
+        lastTurnstileError = 'Turnstile render threw: ' + err.message;
+        rtLog(lastTurnstileError);
+        reject(new Error(lastTurnstileError));
+      }
     };
   });
 
+  function withTimeout(promise, ms, label) {
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () {
+        reject(new Error(label + ' did not finish after ' + (ms / 1000) + 's' +
+          (lastTurnstileError ? ' (' + lastTurnstileError + ')' : '')));
+      }, ms);
+      promise.then(function (v) { clearTimeout(t); resolve(v); },
+                   function (e) { clearTimeout(t); reject(e); });
+    });
+  }
+
   function getTurnstileToken() {
-    return turnstileReady.then(function () {
+    var check = null;
+    var p = turnstileReady.then(function () {
       var token = turnstile.getResponse(turnstileWidgetId);
       if (token) return token;
+      rtLog('No current token; resetting widget');
       turnstile.reset(turnstileWidgetId);
       return new Promise(function (resolve) {
-        var check = setInterval(function () {
+        check = setInterval(function () {
           var t = turnstile.getResponse(turnstileWidgetId);
           if (t) { clearInterval(check); resolve(t); }
         }, 100);
       });
+    });
+    return withTimeout(p, TOKEN_TIMEOUT_MS, 'Security check').catch(function (err) {
+      if (check) clearInterval(check);
+      throw err;
     });
   }
 
@@ -332,8 +376,15 @@
         });
       }
 
-      return fetch(WORKER_URL + '?' + params.toString())
-        .then(function (r) { return r.json(); });
+      rtLog('Token acquired; sending ' + params.get('action') + ' to Worker');
+      return withTimeout(fetch(WORKER_URL + '?' + params.toString()), FETCH_TIMEOUT_MS, 'Server request')
+        .then(function (r) {
+          rtLog('Worker responded HTTP ' + r.status);
+          return r.text().then(function (body) {
+            try { return JSON.parse(body); }
+            catch (e) { throw new Error('Server returned non-JSON (HTTP ' + r.status + '): ' + body.slice(0, 200)); }
+          });
+        });
       })
       .then(function (result) { resetTurnstile(); return result; })
         .then(function (result) {
@@ -356,9 +407,13 @@
             msg.textContent = result.error || 'Something went wrong.';
           }
         })
-        .catch(function () {
+        .catch(function (err) {
+          rtLog('Submit failed: ' + (err && err.message));
+          console.error(err);
+          resetTurnstile();
           msg.className = 'response-msg response-msg--err';
-          msg.textContent = 'Could not reach the server. Try again.';
+          msg.textContent = 'Submit failed: ' + ((err && err.message) || 'unknown error') +
+            '. Check the sheet before retrying — it may have saved.';
         })
         .finally(function () {
           btn.disabled = false;
