@@ -30,6 +30,23 @@ Three statuses, each with an automated action:
 
 Both "Emailed" and "Accepted" show a confirmation popup so nothing fires by accident.
 
+## Funding rule (since 2026-12-14)
+
+Faculty pay first. The faculty member's own IO covers the first part and the AE department match covers the second part, and the match is one part per student per year. The page no longer lets faculty choose which part the match covers, and the spreadsheet script refuses an acceptance with no faculty IO. This changed after two December 2026 acceptances put money on a semester that was already over and gave a student who already had a mentor and a match a second match.
+
+The start terms on the faculty page come from the date of the click, not from the cohort page, so a semester that's already under way can't be picked:
+
+| Accepting on | Options |
+|---|---|
+| Jan 1 – Mar 15 | Spring (this year) split in halves (faculty 1st half, match 2nd half); Summer |
+| Mar 1 – May 31 | Academic year (Fall + Spring, faculty Fall, match Spring); Summer |
+| Jun 1 – Oct 15 | Academic year |
+| Oct 1 – Dec 31 | Spring (next year) only, split in halves |
+
+Where the ranges overlap (Mar 1–15, Oct 1–15) both options show. The cutoffs are at the top of the period code in `response-tracking.js`.
+
+**Held acceptances.** When the student already has a placement with someone else in the last year, or the funding doesn't follow the rule, the row in "Pending Onboarding" gets a Hold Reason. The email script then sends Becca a "HOLD:" email and nothing goes to Latrisha or the student. To release a held row, type OK in its Hold Reason cell and clear its Sent cell, and the next 5-minute run sends both emails.
+
 ## Email flow (how the two scripts work together)
 
 There are two Google Apps Scripts that work together:

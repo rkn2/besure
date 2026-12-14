@@ -132,23 +132,48 @@
 
   var pageSlug = location.pathname.split('/').filter(Boolean).pop() || '';
 
-  // Read semester from page (e.g., "Fall 2026") to compute period labels with years
-  var semesterEl = document.querySelector('.hero-eyebrow');
-  var semesterText = semesterEl ? semesterEl.textContent.trim() : '';
-  var semesterMatch = semesterText.match(/(Fall|Spring|Summer)\s+(\d{4})/i);
-  var cohortSeason = semesterMatch ? semesterMatch[1] : '';
-  var cohortYear = semesterMatch ? parseInt(semesterMatch[2], 10) : 0;
-  var yy = cohortYear % 100;
+  // Funding periods come from TODAY's date, not the cohort page, so a semester that is
+  // already under way can't be picked. The faculty member always pays the first part from
+  // their own IO and the AE department match covers the second part (Becca, 2026-12-14,
+  // after two December acceptances put money on Fall 26 and reused a match).
+  // Cutoffs (month is 1-12), set by Becca 2026-12-14: a full academic year can be started
+  // through Oct 15, a spring-only appointment through Mar 15, and summer through May 31.
+  var FALL_START_CUTOFF = { month: 10, day: 15 };
+  var SPRING_START_CUTOFF = { month: 3, day: 15 };
+  var SUMMER_START_CUTOFF = { month: 5, day: 31 };
 
-  function getPeriodLabels(periodType) {
-    if (!cohortYear) return periodType === 'Academic Year'
-      ? ['Fall', 'Spring'] : ['Summer 1st Half', 'Summer 2nd Half'];
-    if (periodType === 'Academic Year') {
-      if (/spring/i.test(cohortSeason)) return ['Spring ' + yy, 'Fall ' + yy];
-      return ['Fall ' + yy, 'Spring ' + ((yy + 1) % 100)];
+  function onOrBefore(d, c) {
+    var m = d.getMonth() + 1;
+    return m < c.month || (m === c.month && d.getDate() <= c.day);
+  }
+
+  // Each option: value (sent as periodType), text (dropdown), label1 (faculty IO), label2 (dept match)
+  function getPeriodOptions(today) {
+    var y = today.getFullYear() % 100;
+    var opts = [];
+    var m = today.getMonth() + 1;
+    if (m >= 3 && onOrBefore(today, FALL_START_CUTOFF)) {
+      opts.push({ value: 'Academic Year', text: 'Academic year (Fall ' + y + ' + Spring ' + (y + 1) + ')',
+                  label1: 'Fall ' + y, label2: 'Spring ' + (y + 1) });
     }
-    var sy = /fall/i.test(cohortSeason) ? (yy + 1) % 100 : yy;
-    return ['Summer ' + sy + ' 1st Half', 'Summer ' + sy + ' 2nd Half'];
+    if (m >= 10) {
+      opts.push({ value: 'Spring', text: 'Spring ' + (y + 1) + ' only (split in halves)',
+                  label1: 'Spring ' + (y + 1) + ' 1st Half', label2: 'Spring ' + (y + 1) + ' 2nd Half' });
+    } else if (onOrBefore(today, SPRING_START_CUTOFF)) {
+      opts.push({ value: 'Spring', text: 'Spring ' + y + ' only (split in halves)',
+                  label1: 'Spring ' + y + ' 1st Half', label2: 'Spring ' + y + ' 2nd Half' });
+    }
+    if (m <= 5 && onOrBefore(today, SUMMER_START_CUTOFF)) {
+      opts.push({ value: 'Summer', text: 'Summer ' + y + ' (1st Half + 2nd Half)',
+                  label1: 'Summer ' + y + ' 1st Half', label2: 'Summer ' + y + ' 2nd Half' });
+    }
+    return opts;
+  }
+
+  var PERIOD_OPTIONS = getPeriodOptions(new Date());
+  function findPeriod(value) {
+    for (var i = 0; i < PERIOD_OPTIONS.length; i++) if (PERIOD_OPTIONS[i].value === value) return PERIOD_OPTIONS[i];
+    return null;
   }
 
   if (!pageSlug || SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL') {
@@ -257,24 +282,16 @@
         '<p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.4rem;">The department match is only available for students majoring (or intending to major) in Architectural Engineering.</p>' +
         '<div class="response-form-row" style="margin-bottom:0.4rem;">' +
           '<select class="response-select" name="periodType">' +
-            '<option value="Academic Year">Academic Year (Fall + Spring)</option>' +
-            '<option value="Summer">Summer (1st Half + 2nd Half)</option>' +
+            (PERIOD_OPTIONS.length
+              ? PERIOD_OPTIONS.map(function (p) { return '<option value="' + escapeHtml(p.value) + '">' + escapeHtml(p.text) + '</option>'; }).join('')
+              : '<option value="">No start term is open right now, email Becca</option>') +
           '</select>' +
         '</div>' +
-        '<div class="dept-match-radios" style="margin-bottom:0.4rem;font-size:0.85rem;">' +
-          '<label style="display:block;font-weight:500;margin-bottom:0.3rem;">Department match semester:</label>' +
-          '<p style="font-size:0.75rem;color:var(--text-secondary);margin:0 0 0.3rem;">Select the semester the AE department will fund. You provide your IO number for the other semester.</p>' +
-          '<label class="radio-label"><input type="radio" name="deptMatchPeriod" value="1" checked> <span class="dept-match-label-1">Fall</span></label> ' +
-          '<label class="radio-label"><input type="radio" name="deptMatchPeriod" value="2"> <span class="dept-match-label-2">Spring</span></label> ' +
-          '<label class="radio-label"><input type="radio" name="deptMatchPeriod" value="none"> None</label>' +
-        '</div>' +
+        '<p style="font-size:0.75rem;color:var(--text-secondary);margin:0 0 0.3rem;">You fund the first part from your own IO and the AE department match covers the second part. The match is one part per student per year.</p>' +
         '<div class="response-form-row" id="pi-fund-row">' +
-          '<input type="text" class="response-select" name="piFund" placeholder="IO number">' +
+          '<input type="text" class="response-select" name="piFund" placeholder="Your IO number">' +
         '</div>' +
-        '<div class="response-form-row" id="both-funds-row" style="display:none;">' +
-          '<input type="text" class="response-select" name="fund1" placeholder="IO number">' +
-          '<input type="text" class="response-select" name="fund2" placeholder="IO number">' +
-        '</div>' +
+        '<p class="dept-match-note" style="font-size:0.8rem;margin:0.2rem 0 0;"></p>' +
         '<p style="font-size:0.75rem;color:var(--text-secondary);margin-top:0.3rem;">Don\'t know your IO number? Check SIMBA or contact Latrisha Hough (ldw5@psu.edu).</p>' +
       '</div>' +
       '<div class="response-msg"></div>';
@@ -282,12 +299,8 @@
     var statusSelect = form.querySelector('[name="status"]');
     var fundingFields = form.querySelector('.funding-fields');
     var periodSelect = form.querySelector('[name="periodType"]');
-    var deptMatchRadios = form.querySelectorAll('[name="deptMatchPeriod"]');
     var piFundInput = form.querySelector('[name="piFund"]');
-    var piFundRow = form.querySelector('#pi-fund-row');
-    var bothFundsRow = form.querySelector('#both-funds-row');
-    var fund1Input = form.querySelector('[name="fund1"]');
-    var fund2Input = form.querySelector('[name="fund2"]');
+    var deptMatchNote = form.querySelector('.dept-match-note');
 
     statusSelect.addEventListener('change', function () {
       if (statusSelect.value === 'Accepted') {
@@ -299,42 +312,17 @@
     });
 
     periodSelect.addEventListener('change', updateFundLabels);
-    deptMatchRadios.forEach(function (r) { r.addEventListener('change', updateFundLabels); });
-
-    function getDeptMatch() {
-      var checked = form.querySelector('[name="deptMatchPeriod"]:checked');
-      return checked ? checked.value : '1';
-    }
 
     function updateFundLabels() {
-      var labels = getPeriodLabels(periodSelect.value);
-      form.querySelector('.dept-match-label-1').textContent = labels[0];
-      form.querySelector('.dept-match-label-2').textContent = labels[1];
-
-      var match = getDeptMatch();
-      if (match === 'none') {
-        piFundRow.style.display = 'none';
-        bothFundsRow.style.display = '';
-        fund1Input.placeholder = labels[0] + ' — IO number';
-        fund2Input.placeholder = labels[1] + ' — IO number';
-      } else {
-        piFundRow.style.display = '';
-        bothFundsRow.style.display = 'none';
-        var otherLabel = match === '1' ? labels[1] : labels[0];
-        piFundInput.placeholder = otherLabel + ' — your IO number';
-      }
+      var p = findPeriod(periodSelect.value);
+      if (!p) { deptMatchNote.textContent = ''; return; }
+      piFundInput.placeholder = p.label1 + ' — your IO number';
+      deptMatchNote.textContent = p.label2 + ' — AE department match';
     }
 
     function getFundValues() {
-      var labels = getPeriodLabels(periodSelect.value);
-      var match = getDeptMatch();
-      if (match === 'none') {
-        return { label1: labels[0], fund1: fund1Input.value, label2: labels[1], fund2: fund2Input.value };
-      } else if (match === '1') {
-        return { label1: labels[0], fund1: 'Dept match', label2: labels[1], fund2: piFundInput.value };
-      } else {
-        return { label1: labels[0], fund1: piFundInput.value, label2: labels[1], fund2: 'Dept match' };
-      }
+      var p = findPeriod(periodSelect.value);
+      return { label1: p.label1, fund1: piFundInput.value.trim(), label2: p.label2, fund2: 'Dept match' };
     }
 
     form.addEventListener('submit', function (e) {
@@ -347,7 +335,21 @@
         if (!confirm('This will send an introduction email to ' + studentName + ' connecting them with ' + faculty + '. Continue?')) return;
       }
       if (status === 'Accepted') {
-        if (!confirm('This will send a payroll setup email to finance for ' + studentName + ' with ' + faculty + '. Continue?')) return;
+        var errMsg = form.querySelector('.response-msg');
+        var period = findPeriod(periodSelect.value);
+        var io = piFundInput.value.trim();
+        if (!period) {
+          errMsg.className = 'response-msg response-msg--err';
+          errMsg.textContent = 'No start term is open right now. Please email Becca (' + ADMIN_EMAIL + ') to set this student up.';
+          return;
+        }
+        if (!io || /match|tbd|dept/i.test(io)) {
+          errMsg.className = 'response-msg response-msg--err';
+          errMsg.textContent = 'Please enter your own IO number for ' + period.label1 + '. The department match covers ' + period.label2 + '.';
+          return;
+        }
+        if (!confirm('This will send a payroll setup email to finance for ' + studentName + ' with ' + faculty +
+            '.\n\n' + period.label1 + ': your IO ' + io + '\n' + period.label2 + ': AE department match\n\nContinue?')) return;
       }
 
       var btn = form.querySelector('.response-submit');

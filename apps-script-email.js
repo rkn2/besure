@@ -304,11 +304,7 @@ function processPendingOnboarding() {
       '<p>Thanks,<br>Becca</p>' +
       '</div>';
 
-    // Payroll email to Latrisha (CC: Becca, PI — no student)
-    var payrollCc = [ADMIN_EMAIL, piEmail].filter(Boolean).join(',');
-    GmailApp.sendEmail(FINANCE_EMAIL, 'New AE Research Scholar Payroll Information', forwardBody, { cc: payrollCc, htmlBody: forwardHtml });
-
-    // Welcome email to student (CC: Becca, PI)
+    // Welcome email to student (CC: Becca, PI) — built here, sent below with the payroll email
     var firstName = studentName.split(' ')[0];
     var welcomeSubject = 'Welcome to the AE Research Scholars Program!';
 
@@ -362,6 +358,24 @@ function processPendingOnboarding() {
       '<p>We are looking forward to seeing the great work you will do with ' + facultyName + '! Please don\'t hesitate to reach out if you have any questions.</p>' +
       '<p>Best regards,<br>Doc Nap</p>' +
       '</div>';
+
+    // Held acceptances go only to Becca (set by getHoldReason in apps-script.js). To release
+    // one, type OK in its Hold Reason cell and clear its Sent cell; the next run sends both emails.
+    var holdReason = (data[i][10] || '').toString().trim();
+    if (holdReason && holdReason.toUpperCase() !== 'OK') {
+      var heldBody = 'This acceptance is on hold and nothing has gone to Latrisha or the student yet.\n\n' +
+        'Why: ' + holdReason + '\n\n' +
+        'To send it as is, open the Pending Onboarding sheet (row ' + (i + 1) + '), type OK in Hold Reason and clear Sent. ' +
+        'To change the funding, fix the row first.\n\n' +
+        '----- Payroll email that would go to Latrisha -----\n\n' + forwardBody;
+      GmailApp.sendEmail(ADMIN_EMAIL, 'HOLD: AE Research Scholar payroll for ' + studentName + ' with ' + facultyName, heldBody);
+      sheet.getRange(i + 1, 9).setValue('HELD ' + new Date().toISOString());
+      continue;
+    }
+
+    // Payroll email to Latrisha (CC: Becca, PI — no student)
+    var payrollCc = [ADMIN_EMAIL, piEmail].filter(Boolean).join(',');
+    GmailApp.sendEmail(FINANCE_EMAIL, 'New AE Research Scholar Payroll Information', forwardBody, { cc: payrollCc, htmlBody: forwardHtml });
 
     var welcomeCc = [ADMIN_EMAIL, piEmail, FINANCE_EMAIL].filter(Boolean).join(',');
     GmailApp.sendEmail(studentEmail, welcomeSubject, welcomeBody, { cc: welcomeCc, htmlBody: welcomeHtml });

@@ -132,11 +132,12 @@ function handleSubmit(e, page) {
   if (status === 'Accepted') {
     var funding = lookupFunding(studentEmail, facultyName);
     var returning = isReturningScholar(studentEmail, studentName);
+    var holdReason = getHoldReason(studentEmail, facultyName, funding);
     var pendingSheet = getOrCreateSheet('Pending Onboarding',
       ['Timestamp', 'Student Name', 'Student Email', 'Faculty Name',
-       'Label 1', 'Fund 1', 'Label 2', 'Fund 2', 'Sent', 'Returning']);
+       'Label 1', 'Fund 1', 'Label 2', 'Fund 2', 'Sent', 'Returning', 'Hold Reason']);
     pendingSheet.appendRow([new Date(), studentName, studentEmail, facultyName,
-      funding.label1, funding.fund1, funding.label2, funding.fund2, '', returning ? 'Yes' : 'No']);
+      funding.label1, funding.fund1, funding.label2, funding.fund2, '', returning ? 'Yes' : 'No', holdReason]);
 
     // Add to Previous Scholars if not already there
     if (!returning) {
@@ -161,6 +162,14 @@ function handleSubmitPlacement(e) {
     return ContentService.createTextOutput(JSON.stringify({ error: 'studentEmail, facultyName, and periodType are required' }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+
+  // Faculty pay the first part from their own IO; the dept match is always the second
+  // part (Becca, 2026-12-14). Refuse a first part that is blank or the match.
+  if (!fund1 || /match|tbd|dept/i.test(fund1)) {
+    return ContentService.createTextOutput(JSON.stringify({ error: 'Please enter your own IO number for the first part. The department match only covers the second part.' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  fund2 = 'Dept match';
 
   var headers = ['Timestamp', 'Student Name', 'Student Email', 'Faculty Name', 'Period Type',
                  'Period 1 Label', 'Period 1 Fund', 'Period 2 Label', 'Period 2 Fund'];
@@ -468,6 +477,34 @@ function processAcceptanceEmails() {
     createOnboardingDraft(studentName, studentEmail, piName, funding);
     label.removeFromThread(thread);
   });
+}
+
+// Why an acceptance should go to Becca before Latrisha and the student see it, or ''.
+// Held when the student already has a placement with someone else in the last year (the
+// Keegan case, 2026-12-13: a second mentor and a second dept match), or when the funding
+// is missing or doesn't follow the faculty-first rule.
+function getHoldReason(studentEmail, facultyName, funding) {
+  var reasons = [];
+  if (!funding.fund1 || /match|tbd|dept/i.test(funding.fund1)) {
+    reasons.push('first part is not on the faculty IO (' + (funding.fund1 || 'blank') + ')');
+  }
+  if (!funding.label1) reasons.push('no funding period on file');
+
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PLACEMENT_SHEET);
+  if (sheet) {
+    var data = sheet.getDataRange().getValues();
+    var yearAgo = new Date(new Date().getTime() - 365 * 24 * 3600 * 1000);
+    var emailLower = studentEmail.toLowerCase();
+    for (var i = 1; i < data.length; i++) {
+      var rowEmail = (data[i][2] || '').toString().toLowerCase();
+      if (rowEmail !== emailLower || data[i][3] === facultyName) continue;
+      var ts = data[i][0] instanceof Date ? data[i][0] : new Date(data[i][0]);
+      if (ts < yearAgo) continue;
+      reasons.push('already placed with ' + data[i][3] + ' (' + data[i][5] + ': ' + data[i][6] +
+                   ', ' + data[i][7] + ': ' + data[i][8] + ')');
+    }
+  }
+  return reasons.join('; ');
 }
 
 function lookupFunding(studentEmail, facultyName) {
